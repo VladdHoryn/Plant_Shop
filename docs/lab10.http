@@ -1,0 +1,37 @@
+### Lab 10: Plant API metrics in CloudWatch (IntelliJ IDEA HTTP Client; VS Code REST Client understands it too)
+# Start everything with scripts/lab10-up.sh. 127.0.0.1, not localhost (IPv6 attempt costs ~210 ms on Windows).
+# Every request below except /health and /chaos is counted in the CloudWatch metrics (namespace PlantShop/PlantApi).
+@lb = http://127.0.0.1:8100
+@one = http://127.0.0.1:8101
+@two = http://127.0.0.1:8102
+@three = http://127.0.0.1:8103
+
+### A counted request: Requests +1, Latency sample (see X-Instance-Id)
+GET {{lb}}/whoami
+
+### A 4xx: counted in ClientErrors, not in Errors / ErrorRate
+GET {{lb}}/plants/no-such-id
+
+### Health: NOT counted (Docker healthchecks every 5 s would dominate the numbers)
+GET {{lb}}/health
+
+### Current injected faults of plant-api-1
+GET {{one}}/chaos
+
+### Inject 20 % errors (HTTP 500) on plant-api-1 (repeat for {{two}}, {{three}}, or use scripts/lab10-chaos.sh)
+POST {{one}}/chaos?failRate=0.2
+
+### Inject +300 ms latency on plant-api-1, keep the fail rate as it is
+POST {{one}}/chaos?delayMs=300
+
+### Invalid value -> 400
+POST {{one}}/chaos?failRate=1.5
+
+### Back to normal on plant-api-1
+DELETE {{one}}/chaos
+
+### Back to normal on plant-api-2 and plant-api-3
+DELETE {{two}}/chaos
+
+###
+DELETE {{three}}/chaos

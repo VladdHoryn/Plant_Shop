@@ -1,0 +1,16 @@
+# CloudWatch data source pointed at LocalStack. Keys are LocalStack's dummy credentials, not secrets.
+apiVersion: 1
+datasources:
+  - name: CloudWatch (LocalStack)
+    uid: cw-localstack
+    type: cloudwatch
+    isDefault: true
+    editable: false
+    jsonData:
+      authType: keys
+      defaultRegion: us-east-1
+      endpoint: http://plantshop-localstack:4566
+      customMetricsNamespaces: PlantShop/PlantApi
+    secureJsonData:
+      accessKey: test
+      secretKey: test

@@ -11,10 +11,10 @@
     -->
     <groupId>com.plantshop</groupId>
     <artifactId>plant-lambda</artifactId>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <packaging>jar</packaging>
     <name>plant-lambda</name>
-    <description>Plant Shop API: AWS Lambda handler (Lab 8) and container HTTP server behind nginx (Lab 9), DynamoDB storage</description>
+    <description>Plant Shop API: AWS Lambda handler (Lab 8), container HTTP server behind nginx (Lab 9), CloudWatch metrics (Lab 10), DynamoDB storage</description>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
@@ -55,6 +55,21 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>dynamodb</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- Lab 10: custom metrics with PutMetricData (same HTTP client, same exclusions) -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>cloudwatch</artifactId>
             <exclusions>
                 <exclusion>
                     <groupId>software.amazon.awssdk</groupId>

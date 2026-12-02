@@ -1,6 +1,9 @@
 package com.plantshop.lambda.server;
 
 import com.plantshop.lambda.PlantHandler;
+import com.plantshop.lambda.metrics.CloudWatchRequestMetrics;
+import com.plantshop.lambda.metrics.MetricsConfig;
+import com.plantshop.lambda.metrics.RequestMetrics;
 import com.plantshop.lambda.repository.DynamoDbClientFactory;
 import com.plantshop.lambda.repository.DynamoDbPlantRepository;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -15,6 +18,8 @@ import java.util.Map;
  * {@code java -jar plant-lambda.jar}: one instance of the Plant API for the nginx load balancer of Lab 9.
  * Environment: {@code TABLE_NAME} (required), {@code PORT} (8080), {@code INSTANCE_ID} (default: hostname),
  * {@code AWS_ENDPOINT_URL} (LocalStack), {@code AWS_REGION}, AWS credentials.
+ * Lab 10: {@code METRICS_*} and {@code SERVICE_NAME} (see {@link MetricsConfig}), {@code FAIL_RATE}, {@code DELAY_MS}
+ * (see {@link FaultInjector}).
  */
 public final class ServerMain {
 
@@ -38,17 +43,35 @@ public final class ServerMain {
         InstanceInfo instance = instanceInfo(env, hostname(), clock);
         DynamoDbClient dynamoDb = DynamoDbClientFactory.fromEnvironment(env);
 
+        MetricsConfig metricsConfig = MetricsConfig.fromEnvironment(env, instance.id());
+        RequestMetrics metrics = requestMetrics(metricsConfig, env, clock);
+        FaultInjector faults = FaultInjector.fromEnvironment(env);
+
         PlantHttpServer server = new PlantHttpServer(port(env),
                 new PlantHandler(new DynamoDbPlantRepository(dynamoDb, table)),
-                new DynamoDbHealthCheck(dynamoDb, table), instance, clock);
+                new DynamoDbHealthCheck(dynamoDb, table), instance, clock, metrics, faults);
         // docker stop sends SIGTERM to PID 1 (java, exec-form ENTRYPOINT): finish in-flight requests, then exit
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             System.out.println("{\"instance\":\"" + instance.id() + "\",\"event\":\"stopping\"}");
             server.stop(SHUTDOWN_GRACE_SECONDS);
+            metrics.close(); // last window of metrics after the in-flight requests
         }));
         server.start();
         System.out.println("{\"instance\":\"" + instance.id() + "\",\"event\":\"started\",\"port\":"
-                + server.port() + ",\"version\":\"" + instance.version() + "\"}");
+                + server.port() + ",\"version\":\"" + instance.version() + "\",\"metrics\":"
+                + (metricsConfig.enabled() ? "\"" + metricsConfig.namespace() + " every "
+                + metricsConfig.flushSeconds() + "s\"" : "false")
+                + ",\"failRate\":" + faults.settings().failRate() + ",\"delayMs\":" + faults.delayMs() + "}");
+    }
+
+    private static RequestMetrics requestMetrics(MetricsConfig config, Map<String, String> env, Clock clock) {
+        if (!config.enabled()) {
+            return RequestMetrics.noop();
+        }
+        CloudWatchRequestMetrics metrics = new CloudWatchRequestMetrics(
+                CloudWatchRequestMetrics.clientFromEnvironment(env), config, clock);
+        metrics.start();
+        return metrics;
     }
 
     static int port(Map<String, String> env) {

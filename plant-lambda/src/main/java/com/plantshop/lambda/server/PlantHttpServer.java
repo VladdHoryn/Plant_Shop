@@ -5,6 +5,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.plantshop.lambda.metrics.RequestMetrics;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -15,6 +16,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -25,8 +27,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * GET  /health   200 UP | 503 DOWN (DynamoDB unreachable or shutting down)
  * GET  /whoami   which instance answered (no DynamoDB call), also on GET /
  * *    /plants…  delegated to the unchanged Lambda handler (PlantHandler)
+ * GET|POST|DELETE /chaos   Lab 10: show | set (?failRate=0..1&amp;delayMs=N) | reset injected errors and latency
  * </pre>
- * Every response carries {@code X-Instance-Id}.
+ * Every response carries {@code X-Instance-Id}. Lab 10: every request except /health and /chaos is recorded
+ * in {@link RequestMetrics} (status, duration incl. injected delay) and is subject to the {@link FaultInjector}.
  */
 public class PlantHttpServer {
 
@@ -40,16 +44,27 @@ public class PlantHttpServer {
     private final HealthCheck healthCheck;
     private final InstanceInfo instance;
     private final Clock clock;
+    private final RequestMetrics metrics;
+    private final FaultInjector faults;
     private final AtomicLong served = new AtomicLong();
     private volatile boolean stopping;
 
     public PlantHttpServer(int port,
                            RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> handler,
                            HealthCheck healthCheck, InstanceInfo instance, Clock clock) throws IOException {
+        this(port, handler, healthCheck, instance, clock, RequestMetrics.noop(), FaultInjector.disabled());
+    }
+
+    public PlantHttpServer(int port,
+                           RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> handler,
+                           HealthCheck healthCheck, InstanceInfo instance, Clock clock,
+                           RequestMetrics metrics, FaultInjector faults) throws IOException {
         this.handler = handler;
         this.healthCheck = healthCheck;
         this.instance = instance;
         this.clock = clock;
+        this.metrics = metrics;
+        this.faults = faults;
         this.server = HttpServer.create(new InetSocketAddress(port), 128);
         server.createContext("/", this::handle);
         server.setExecutor(executor);
@@ -72,24 +87,84 @@ public class PlantHttpServer {
 
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
+            long start = System.nanoTime();
             String path = exchange.getRequestURI().getPath();
+            boolean measured = !"/health".equals(path) && !"/chaos".equals(path);
             Reply reply;
             try {
-                reply = route(path, exchange);
+                reply = measured ? injectOrRoute(path, exchange) : route(path, exchange);
             } catch (RuntimeException e) {
                 System.err.println("Unhandled error: " + e);
                 reply = json(500, Map.of("status", 500, "error", "Internal server error"));
+            }
+            if (measured) {
+                // before the write: the reply is complete, and a client that has the response sees it counted
+                metrics.record(reply.status(), System.nanoTime() - start);
             }
             write(exchange, reply);
         }
     }
 
+    private Reply injectOrRoute(String path, HttpExchange exchange) throws IOException {
+        long delay = faults.delayMs();
+        if (delay > 0) {
+            try {
+                Thread.sleep(delay); // a virtual thread: sleeping does not hold a carrier thread
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (faults.shouldFail()) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("status", 500);
+            body.put("error", "Injected failure");
+            body.put("instance", instance.id());
+            return json(500, body);
+        }
+        return route(path, exchange);
+    }
+
     private Reply route(String path, HttpExchange exchange) throws IOException {
         return switch (path) {
             case "/health" -> health();
+            case "/chaos" -> chaos(exchange.getRequestMethod(), exchange.getRequestURI().getRawQuery());
             case "/", "/whoami" -> whoami(exchange.getRequestMethod());
             default -> delegate(exchange);
         };
+    }
+
+    Reply chaos(String method, String query) {
+        switch (method) {
+            case "GET" -> { }
+            case "DELETE" -> faults.update(FaultInjector.Settings.NONE);
+            case "POST" -> {
+                FaultInjector.Settings current = faults.settings();
+                try {
+                    Map<String, String> params = Objects.requireNonNullElse(
+                            HttpEventMapper.query(query), Map.<String, String>of());
+                    double failRate = params.containsKey("failRate")
+                            ? Double.parseDouble(params.get("failRate")) : current.failRate();
+                    long delayMs = params.containsKey("delayMs")
+                            ? Long.parseLong(params.get("delayMs")) : current.delayMs();
+                    faults.update(FaultInjector.Settings.of(failRate, delayMs));
+                } catch (IllegalArgumentException e) { // NumberFormatException included
+                    return json(400, Map.of("status", 400, "error", "Invalid chaos settings: " + e.getMessage()));
+                }
+            }
+            default -> {
+                return json(405, Map.of("status", 405, "error", "Use GET, POST or DELETE"));
+            }
+        }
+        FaultInjector.Settings settings = faults.settings();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("instance", instance.id());
+        body.put("failRate", settings.failRate());
+        body.put("delayMs", settings.delayMs());
+        if (!"GET".equals(method)) {
+            System.out.println(toJson(Map.of("instance", instance.id(), "event", "chaos",
+                    "failRate", settings.failRate(), "delayMs", settings.delayMs())));
+        }
+        return json(200, body);
     }
 
     Reply health() {

@@ -1,4 +1,5 @@
 # Lab 9: three instances of the Plant API behind an nginx load balancer.
+# Lab 10: the instances also publish request metrics to CloudWatch in LocalStack (scripts/lab10-up.sh).
 # LocalStack (DynamoDB) is NOT started here: it stays in localstack/docker-compose.yml, and this stack joins
 # its network. Use scripts/lab9-up.sh (starts LocalStack, creates the table, builds the image, starts this file).
 #   docker compose -f loadbalancer/docker-compose.yml ps
@@ -7,7 +8,7 @@
 name: plantshop-lb
 
 x-plant-api: &plant-api
-  image: plantshop/plant-api:${PLANT_API_TAG:-1.1.0}
+  image: plantshop/plant-api:${PLANT_API_TAG:-1.2.0}
   pull_policy: never                 # built locally by scripts/lab9-up.sh, not on Docker Hub
   restart: "no"                      # a stopped instance must stay down during the experiments
   cpus: 0.5                          # small instances, so one of them saturates and balancing is measurable
@@ -18,6 +19,14 @@ x-plant-api: &plant-api
     AWS_REGION: us-east-1
     AWS_ACCESS_KEY_ID: test
     AWS_SECRET_ACCESS_KEY: test
+    # Lab 10: custom metrics to CloudWatch (LocalStack) with PutMetricData, aggregated per flush interval
+    METRICS_ENABLED: "true"
+    METRICS_NAMESPACE: PlantShop/PlantApi
+    METRICS_FLUSH_SECONDS: ${METRICS_FLUSH_SECONDS:-10}
+    SERVICE_NAME: plant-api
+    # Lab 10: injected faults at startup (runtime: POST /chaos?failRate=..&delayMs=.. on 8101..8103)
+    FAIL_RATE: ${FAIL_RATE:-0}
+    DELAY_MS: ${DELAY_MS:-0}
   # healthcheck (GET /health every 5 s) comes from the image
 
 services:

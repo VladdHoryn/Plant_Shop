@@ -1,10 +1,10 @@
 # Lab 9: the Lab 8 Plant API as a container (HTTP server around the same Lambda handler).
 # The jar is built on the host first (scripts/lab9-up.sh does it):
 #   ./mvnw -f plant-lambda/pom.xml package
-#   docker build -t plantshop/plant-api:1.1.0 plant-lambda
+#   docker build -t plantshop/plant-api:1.2.0 plant-lambda
 FROM eclipse-temurin:21-jre-alpine
 
-ARG APP_VERSION=1.1.0
+ARG APP_VERSION=1.2.0
 ENV APP_VERSION=${APP_VERSION} \
     PORT=8080 \
     JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:TieredStopAtLevel=1"

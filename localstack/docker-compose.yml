@@ -14,7 +14,7 @@ services:
       - "127.0.0.1:4566:4566"            # single edge port for every AWS API
     environment:
       LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
-      SERVICES: lambda,apigateway,dynamodb,iam,sts,logs
+      SERVICES: lambda,apigateway,dynamodb,iam,sts,logs,cloudwatch,sns,sqs   # cloudwatch, sns, sqs: Lab 10
       # The first java21 invoke pulls the Lambda runtime image and starts a JVM: give it time.
       LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT: "120"
       DEBUG: ${DEBUG:-0}

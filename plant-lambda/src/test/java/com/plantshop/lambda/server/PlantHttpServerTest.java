@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.plantshop.lambda.InMemoryPlantRepository;
 import com.plantshop.lambda.PlantHandler;
+import com.plantshop.lambda.metrics.RequestMetrics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,9 @@ import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -158,10 +161,71 @@ class PlantHttpServerTest {
         assertEquals("app-2", response.headers().firstValue("X-Instance-Id").orElseThrow());
     }
 
+    @Test
+    void metricsRecordEveryRequestExceptHealthAndChaos() throws Exception {
+        List<Integer> statuses = new CopyOnWriteArrayList<>();
+        startWith(new PlantHandler(new InMemoryPlantRepository()),
+                (status, nanos) -> statuses.add(status), FaultInjector.disabled());
+
+        send("GET", "/whoami", null);
+        send("GET", "/health", null);
+        send("GET", "/chaos", null);
+        send("GET", "/plants/missing", null);
+        send("POST", "/plants", "{bad json");
+
+        assertEquals(List.of(200, 404, 400), statuses);
+    }
+
+    @Test
+    void chaosEndpointInjectsFailuresAndDelayAtRuntime() throws Exception {
+        List<Long> durations = new CopyOnWriteArrayList<>();
+        startWith(new PlantHandler(new InMemoryPlantRepository()),
+                (status, nanos) -> durations.add(nanos), new FaultInjector(FaultInjector.Settings.NONE, () -> 0.5));
+
+        HttpResponse<String> set = send("POST", "/chaos?failRate=0.6&delayMs=120", null);
+        assertEquals(200, set.statusCode());
+        assertEquals(0.6, JSON.readTree(set.body()).get("failRate").asDouble());
+        assertEquals(120, JSON.readTree(set.body()).get("delayMs").asLong());
+
+        HttpResponse<String> failed = send("GET", "/whoami", null);
+        assertEquals(500, failed.statusCode());
+        assertEquals("Injected failure", JSON.readTree(failed.body()).get("error").asText());
+        assertEquals("app-2", failed.headers().firstValue("X-Instance-Id").orElseThrow());
+        assertTrue(durations.getFirst() >= 120_000_000L, "injected delay is part of the measured duration");
+
+        assertEquals(200, send("GET", "/health", null).statusCode(), "health is never affected");
+
+        // only the given parameter changes: 0.4 < 0.5 -> no failure, delay stays
+        send("POST", "/chaos?failRate=0.4", null);
+        JsonNode current = JSON.readTree(send("GET", "/chaos", null).body());
+        assertEquals(0.4, current.get("failRate").asDouble());
+        assertEquals(120, current.get("delayMs").asLong());
+        assertEquals(200, send("GET", "/whoami", null).statusCode());
+
+        assertEquals(200, send("DELETE", "/chaos", null).statusCode());
+        assertEquals(0, JSON.readTree(send("GET", "/chaos", null).body()).get("delayMs").asLong());
+    }
+
+    @Test
+    void chaosEndpointRejectsInvalidValues() throws Exception {
+        start(new PlantHandler(new InMemoryPlantRepository()), () -> { });
+
+        assertEquals(400, send("POST", "/chaos?failRate=2", null).statusCode());
+        assertEquals(400, send("POST", "/chaos?delayMs=abc", null).statusCode());
+        assertEquals(405, send("PUT", "/chaos", "x").statusCode());
+    }
+
     private void start(RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> handler,
                        HealthCheck healthCheck) throws IOException {
         Clock clock = Clock.fixed(STARTED.plusSeconds(90), ZoneOffset.UTC);
         server = new PlantHttpServer(0, handler, healthCheck, INSTANCE, clock);
+        server.start();
+    }
+
+    private void startWith(RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> handler,
+                           RequestMetrics metrics, FaultInjector faults) throws IOException {
+        Clock clock = Clock.fixed(STARTED.plusSeconds(90), ZoneOffset.UTC);
+        server = new PlantHttpServer(0, handler, () -> { }, INSTANCE, clock, metrics, faults);
         server.start();
     }
 
