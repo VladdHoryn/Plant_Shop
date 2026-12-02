@@ -1,0 +1,36 @@
+### Lab 9: Plant API behind nginx (IntelliJ IDEA HTTP Client; VS Code REST Client understands it too)
+# Start everything with scripts/lab9-up.sh. 127.0.0.1, not localhost (IPv6 attempt costs ~210 ms on Windows).
+@lb = http://127.0.0.1:8100
+@one = http://127.0.0.1:8101
+
+### Which instance answered? Repeat it: plant-api-1, -2, -3 in turn (see X-Instance-Id and X-Upstream)
+GET {{lb}}/whoami
+
+### Health through the balancer -> 200 UP (503 DOWN when DynamoDB is unreachable)
+GET {{lb}}/health
+
+### Health of one instance directly (no balancer)
+GET {{one}}/health
+
+### Create a plant -> 201 + Location (served by whichever instance is next)
+POST {{lb}}/plants
+Content-Type: application/json
+
+{"name": "Monstera", "species": "Monstera deliciosa", "price": 25.5}
+
+> {% client.global.set("plantId", response.body.id); %}
+
+### Read it back: usually a different instance, same data (shared DynamoDB table)
+GET {{lb}}/plants/{{plantId}}
+
+### List plants -> 200
+GET {{lb}}/plants
+
+### Delete it -> 204
+DELETE {{lb}}/plants/{{plantId}}
+
+### Get it again -> 404
+GET {{lb}}/plants/{{plantId}}
+
+### nginx's own liveness
+GET {{lb}}/lb-health

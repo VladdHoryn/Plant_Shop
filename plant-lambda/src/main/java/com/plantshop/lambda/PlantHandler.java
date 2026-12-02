@@ -42,6 +42,8 @@ public class PlantHandler implements RequestHandler<APIGatewayProxyRequestEvent,
 
     private static final Pattern ITEM_PATH = Pattern.compile("^/plants/([^/]+)$");
     private static final String COLLECTION_PATH = "/plants";
+    /** Set only for the container instances of Lab 9, so their log lines say which instance served them. */
+    private static final String INSTANCE_ID = System.getenv("INSTANCE_ID");
 
     private static final ObjectMapper JSON = new ObjectMapper()
             .setSerializationInclusion(JsonInclude.Include.NON_NULL);
@@ -57,6 +59,11 @@ public class PlantHandler implements RequestHandler<APIGatewayProxyRequestEvent,
                         requiredEnv("TABLE_NAME")),
                 Clock.systemUTC(),
                 () -> UUID.randomUUID().toString());
+    }
+
+    /** Used by the HTTP server of Lab 9 (several container instances behind nginx share one repository). */
+    public PlantHandler(PlantRepository repository) {
+        this(repository, Clock.systemUTC(), () -> UUID.randomUUID().toString());
     }
 
     PlantHandler(PlantRepository repository, Clock clock, Supplier<String> idGenerator) {
@@ -203,6 +210,9 @@ public class PlantHandler implements RequestHandler<APIGatewayProxyRequestEvent,
     /** One JSON line per request in the function's log group (/aws/lambda/<function>). */
     private static void logRequest(String method, String path, int status, long durationMs, Context context) {
         Map<String, Object> line = new LinkedHashMap<>();
+        if (INSTANCE_ID != null) {
+            line.put("instance", INSTANCE_ID);
+        }
         line.put("method", method);
         line.put("path", path);
         line.put("status", status);

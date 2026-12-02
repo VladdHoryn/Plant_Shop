@@ -1,0 +1,3 @@
+# Only the shaded jar goes into the image.
+*
+!target/plant-lambda.jar

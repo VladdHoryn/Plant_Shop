@@ -11,10 +11,10 @@
     -->
     <groupId>com.plantshop</groupId>
     <artifactId>plant-lambda</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <packaging>jar</packaging>
     <name>plant-lambda</name>
-    <description>Plant Shop serverless API: AWS Lambda handler with DynamoDB storage</description>
+    <description>Plant Shop API: AWS Lambda handler (Lab 8) and container HTTP server behind nginx (Lab 9), DynamoDB storage</description>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
@@ -125,6 +125,13 @@
                             </filters>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                <!-- Lab 9: java -jar starts the HTTP server; Lambda still uses the handler class. -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>com.plantshop.lambda.server.ServerMain</mainClass>
+                                    <manifestEntries>
+                                        <Implementation-Version>${project.version}</Implementation-Version>
+                                    </manifestEntries>
+                                </transformer>
                             </transformers>
                         </configuration>
                     </execution>

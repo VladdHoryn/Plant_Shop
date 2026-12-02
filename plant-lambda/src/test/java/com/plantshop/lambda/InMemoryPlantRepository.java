@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-class InMemoryPlantRepository implements PlantRepository {
+public class InMemoryPlantRepository implements PlantRepository {
 
     final Map<String, Plant> plants = new LinkedHashMap<>();
 

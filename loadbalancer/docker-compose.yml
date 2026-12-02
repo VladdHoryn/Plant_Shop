@@ -1,0 +1,65 @@
+# Lab 9: three instances of the Plant API behind an nginx load balancer.
+# LocalStack (DynamoDB) is NOT started here: it stays in localstack/docker-compose.yml, and this stack joins
+# its network. Use scripts/lab9-up.sh (starts LocalStack, creates the table, builds the image, starts this file).
+#   docker compose -f loadbalancer/docker-compose.yml ps
+#   curl -i http://127.0.0.1:8100/whoami          # through the balancer
+#   curl -i http://127.0.0.1:8101/whoami          # one instance directly (the "without balancing" baseline)
+name: plantshop-lb
+
+x-plant-api: &plant-api
+  image: plantshop/plant-api:${PLANT_API_TAG:-1.1.0}
+  pull_policy: never                 # built locally by scripts/lab9-up.sh, not on Docker Hub
+  restart: "no"                      # a stopped instance must stay down during the experiments
+  cpus: 0.5                          # small instances, so one of them saturates and balancing is measurable
+  mem_limit: 256m
+  environment: &plant-api-env
+    TABLE_NAME: plantshop-plants
+    AWS_ENDPOINT_URL: http://plantshop-localstack:4566
+    AWS_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: test
+    AWS_SECRET_ACCESS_KEY: test
+  # healthcheck (GET /health every 5 s) comes from the image
+
+services:
+  plant-api-1:
+    <<: *plant-api
+    environment:
+      <<: *plant-api-env
+      INSTANCE_ID: plant-api-1
+    ports: ["127.0.0.1:8101:8080"]
+
+  plant-api-2:
+    <<: *plant-api
+    environment:
+      <<: *plant-api-env
+      INSTANCE_ID: plant-api-2
+    ports: ["127.0.0.1:8102:8080"]
+
+  plant-api-3:
+    <<: *plant-api
+    environment:
+      <<: *plant-api-env
+      INSTANCE_ID: plant-api-3
+    ports: ["127.0.0.1:8103:8080"]
+
+  lb:
+    image: nginx:1.30-alpine
+    restart: unless-stopped
+    ports: ["127.0.0.1:8100:80"]     # the single entry point
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      plant-api-1: {condition: service_healthy}
+      plant-api-2: {condition: service_healthy}
+      plant-api-3: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/lb-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+networks:
+  default:
+    # created by localstack/docker-compose.yml (project plantshop-localstack); start LocalStack first
+    name: plantshop-localstack_default
+    external: true
