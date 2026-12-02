@@ -1,0 +1,29 @@
+# Lab 8: LocalStack (local AWS emulator) for the serverless Plant API.
+# Separate from the root docker-compose.yml (the microservice stack).
+#   cp localstack/.env.example localstack/.env   # put your LOCALSTACK_AUTH_TOKEN there (never commit .env)
+#   docker compose -f localstack/docker-compose.yml up -d
+#   curl http://localhost:4566/_localstack/health
+name: plantshop-localstack
+
+services:
+  localstack:
+    # Since March 2026 LocalStack images need LOCALSTACK_AUTH_TOKEN (free Hobby account is enough).
+    image: ${LOCALSTACK_IMAGE:-localstack/localstack:2026.11.1}
+    container_name: plantshop-localstack
+    ports:
+      - "127.0.0.1:4566:4566"            # single edge port for every AWS API
+    environment:
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+      SERVICES: lambda,apigateway,dynamodb,iam,sts,logs
+      # The first java21 invoke pulls the Lambda runtime image and starts a JVM: give it time.
+      LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT: "120"
+      DEBUG: ${DEBUG:-0}
+    volumes:
+      # LocalStack starts every Lambda function in its own sibling container through the host Docker.
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      # this image ships no curl/wget: use the Python of LocalStack itself
+      test: ["CMD", "/opt/code/localstack/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4566/_localstack/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30

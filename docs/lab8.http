@@ -1,0 +1,32 @@
+### Lab 8: Plant API in LocalStack (IntelliJ IDEA HTTP Client; VS Code REST Client understands it too)
+# Put the base URL from localstack/.api-url (printed by scripts/deploy-localstack.sh) below.
+@url = http://localhost:4566/restapis/REPLACE_API_ID/dev/_user_request_
+
+### Create a plant -> 201 + Location
+POST {{url}}/plants
+Content-Type: application/json
+
+{"name": "Monstera", "species": "Monstera deliciosa", "price": 25.5}
+
+> {% client.global.set("plantId", response.body.id); %}
+
+### List plants -> 200
+GET {{url}}/plants
+
+### Get the created plant -> 200
+GET {{url}}/plants/{{plantId}}
+
+### Delete it -> 204
+DELETE {{url}}/plants/{{plantId}}
+
+### Get it again -> 404
+GET {{url}}/plants/{{plantId}}
+
+### Validation error -> 400
+POST {{url}}/plants
+Content-Type: application/json
+
+{"species": "no name"}
+
+### Method without an API Gateway method -> 403 Missing Authentication Token (from API Gateway, not the Lambda)
+PUT {{url}}/plants/{{plantId}}
